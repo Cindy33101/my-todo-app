@@ -115,6 +115,20 @@ button.tag{border:0;font-family:inherit;cursor:pointer}
 .subhandle:active{cursor:grabbing}
 .subrow.dragging{background:var(--soft);border-radius:10px;box-shadow:0 4px 14px #0003}
 .pagetabs{display:flex;gap:6px;background:var(--soft2);border-radius:14px;padding:4px;margin-bottom:14px}
+.quick textarea.quicktext{flex:1;min-width:0;padding:13px 14px;border:1px solid var(--line);border-radius:12px;background:var(--card);outline:none;resize:none;line-height:1.5;max-height:180px}
+.quick textarea.quicktext:focus{border-color:var(--accent);box-shadow:0 0 0 3px #A88D6C2a}
+.quicklist{display:grid;gap:6px}
+.qitem{display:flex;align-items:flex-start;gap:11px;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px 10px 10px 12px;box-shadow:var(--shadow)}
+.qitem .check{margin-top:2px}
+.qtext{flex:1;min-width:0;overflow-wrap:anywhere;line-height:1.55;font-size:15.5px;cursor:text;padding-top:1px;white-space:pre-wrap}
+.qitem.done .qtext{color:var(--muted);text-decoration:line-through}
+.qtext a{color:var(--accent);text-decoration:underline}
+.qbtns{display:flex;gap:4px}
+.qbtns .iconbtn{min-width:34px;min-height:34px}
+.qedit{flex:1;min-width:0;padding:8px 10px;border:1px solid var(--accent);border-radius:10px;background:var(--card);outline:none}
+.quicktools{display:flex;gap:8px;margin:0 0 8px}
+.quickdonehead{display:flex;justify-content:space-between;align-items:center;margin:14px 2px 6px}
+@media(max-width:520px){.pagetabs button{font-size:14px;padding:10px 2px}}
 .pagetabs button{flex:1;border:0;background:none;border-radius:11px;padding:10px;font-weight:max(650,calc(var(--fw) + 50));min-height:42px}
 .pagetabs button.active{background:var(--card);box-shadow:var(--shadow)}
 .note{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:13px 14px;box-shadow:var(--shadow)}
@@ -233,6 +247,7 @@ body.noextra .extra-ui{display:none!important}
     <button data-menu="settings" id="settingsItem" role="menuitem">⏰ 提醒時間</button>
     <button data-menu="export" role="menuitem">⤓ 匯出待辦備份</button>
     <button data-menu="exportnotes" role="menuitem">⤓ 匯出留言板備份</button>
+    <button data-menu="exportquick" role="menuitem">⤓ 匯出簡易清單備份</button>
     <button data-menu="import" role="menuitem">⤒ 匯入待辦備份</button>
     <button data-menu="logout" class="danger-text" role="menuitem">登出</button>
   </div>
@@ -252,6 +267,7 @@ body.noextra .extra-ui{display:none!important}
 <section id="appPanel" class="hide">
   <nav class="pagetabs" id="pageTabs" aria-label="頁面">
     <button type="button" data-page="todo">📋 待辦清單</button>
+    <button type="button" data-page="quick">✅ 簡易清單</button>
     <button type="button" data-page="board">📝 留言板</button>
   </nav>
   <div id="todoPage">
@@ -311,6 +327,21 @@ body.noextra .extra-ui{display:none!important}
   <div id="taskList" class="tasklist"></div>
   <input id="importFile" type="file" accept="application/json,.json" class="hide">
   <p class="foot">資料儲存在 Supabase 雲端，手機與電腦用同一個帳號即可同步。提醒時間可在右上角 ⋯ → 提醒時間 設定（預設到期前 10 分鐘）。要在沒開頁面時也收到通知，請按右上角 ⋯ → 開啟背景推播（iPhone 需先加入主畫面）。<br>標籤：輸入 <b>#標籤名</b>；子任務：在「更多選項」一行一項，或編輯待辦時加入，點待辦上的 ☑ 可展開勾選；編輯時可拖曳 ⋮⋮ 調整子任務順序。<br>快捷鍵：<b>N</b> 新增（待辦／留言）　<b>/</b> 搜尋　<b>Esc</b> 關閉視窗</p>
+  </div>
+
+  <div id="quickPage" class="hide">
+    <section class="panel composer" aria-label="新增項目">
+      <div class="quick">
+        <textarea id="quickText" class="quicktext" rows="1" maxlength="1000" placeholder="新增一件事，按 Enter 加入（可貼上多行，一行一項）" aria-label="新增項目" enterkeyhint="done"></textarea>
+        <button id="quickAddBtn" class="btn primary" type="button">加入</button>
+      </div>
+    </section>
+    <div class="sectionhead"><h2>簡易清單</h2><span id="quickCount"></span></div>
+    <div class="quicktools"><button type="button" class="chip" id="quickOrderBtn">⇅ 最新在上</button></div>
+    <div id="quickList" class="quicklist"></div>
+    <div id="quickDoneHead" class="quickdonehead hide"><button type="button" class="linkbtn" id="quickDoneToggle"></button><button type="button" class="linkbtn" id="quickClearBtn">清除已完成</button></div>
+    <div id="quickDoneList" class="quicklist"></div>
+    <p class="foot">不用填分類、日期，想到就記，做完就勾。點文字可以修改。需要提醒、重複或日期的事，請用「待辦清單」。</p>
   </div>
 
   <div id="boardPage" class="hide">
@@ -418,9 +449,10 @@ let selectedDate = '';
 let editAtt = [], editRemoved = [], newPending = [], editPending = [];
 let editSubsArr = [], extraOk = true, extraWarned = false;
 const expanded = new Set();
+let quick = [], quickOk = true, quickLoaded = false, quickBusy = false, quickTimer = null, quickEditId = null;
 let notes = [], notesOk = true, notesLoaded = false, noteTag = '', noteBusy = false, noteTimer = null, editNoteId = null, editNoteAtt = [], editNoteRemoved = [];
 const urlCache = new Map();
-const ui = Object.assign({page:'todo', view:'open', cat:'全部', tag:'', sort:'smart', calOpen: window.innerWidth > 520}, (() => { try { return JSON.parse(localStorage.getItem('todo-ui') || '{}'); } catch (e) { return {}; } })());
+const ui = Object.assign({page:'todo', quickOrder:'new', quickShowDone:false, view:'open', cat:'全部', tag:'', sort:'smart', calOpen: window.innerWidth > 520}, (() => { try { return JSON.parse(localStorage.getItem('todo-ui') || '{}'); } catch (e) { return {}; } })());
 const saveUi = () => { try { localStorage.setItem('todo-ui', JSON.stringify(ui)); } catch (e) {} };
 
 /* ---------- 工具 ---------- */
@@ -632,10 +664,11 @@ async function loadNotes(silent) {
   notesOk = true; notesLoaded = true; notes = data || []; renderBoard();
 }
 function setPage(p) {
-  ui.page = p === 'board' ? 'board' : 'todo'; saveUi();
-  $('todoPage').classList.toggle('hide', ui.page !== 'todo'); $('boardPage').classList.toggle('hide', ui.page !== 'board');
+  ui.page = p === 'board' || p === 'quick' ? p : 'todo'; saveUi();
+  $('todoPage').classList.toggle('hide', ui.page !== 'todo'); $('quickPage').classList.toggle('hide', ui.page !== 'quick'); $('boardPage').classList.toggle('hide', ui.page !== 'board');
   document.querySelectorAll('#pageTabs button').forEach(b => { const on = b.dataset.page === ui.page; b.classList.toggle('active', on); b.setAttribute('aria-pressed', on); });
   if (ui.page === 'board') { if (!notesLoaded) loadNotes(); else renderBoard(); }
+  if (ui.page === 'quick') { if (!quickLoaded) loadQuick(); else renderQuick(); }
 }
 async function postNote() {
   if (noteBusy) return;
@@ -714,6 +747,121 @@ function exportNotes() {
 }
 const noteNew = pendingList('noteFiles', 'noteFileList'), noteEdit = pendingList('noteEditFiles', 'noteEditFileList');
 
+/* ---------- 簡易清單 ---------- */
+const byQuick = id => quick.find(q => sameId(q.id, id));
+const quickErr = e => { const m = (e && e.message) || String(e); return /quick_todos/.test(m) && /table|relation|schema cache/i.test(m) ? '尚未建立 quick_todos 資料表，請先到 Supabase 執行設定教學中的 SQL' : m; };
+const linkText = raw => escapeHtml(raw).split(/(https?:\/\/[^\s<\u3000-\u303f\uff00-\uffef\u4e00-\u9fff]+)/g).map((p, i) => i % 2 ? linkify(p) : p).join('');
+function quickItemHtml(q) {
+  const id = escapeHtml(q.id);
+  if (sameId(quickEditId, q.id)) return `<div class="qitem" data-id="${id}"><input type="checkbox" class="check" disabled aria-hidden="true"><input class="qedit" id="quickEditInput" value="${escapeHtml(q.content)}" maxlength="200" aria-label="編輯項目"><button class="iconbtn" data-qaction="saveedit" data-id="${id}" aria-label="儲存">✓</button><button class="iconbtn" data-qaction="canceledit" data-id="${id}" aria-label="取消">✕</button></div>`;
+  return `<div class="qitem ${q.done ? 'done' : ''}" data-id="${id}"><input class="check" type="checkbox" data-qaction="toggle" data-id="${id}" aria-label="完成：${escapeHtml(q.content)}" ${q.done ? 'checked' : ''}><span class="qtext" data-qaction="edit" data-id="${id}">${linkText(q.content)}</span><div class="qbtns"><button class="iconbtn" data-qaction="edit" data-id="${id}" aria-label="編輯">✎</button><button class="iconbtn" data-qaction="delete" data-id="${id}" aria-label="刪除">⌫</button></div></div>`;
+}
+function renderQuick() {
+  const host = $('quickList');
+  if (!quickOk) {
+    host.innerHTML = '<div class="empty">簡易清單尚未啟用。<br>請先到 Supabase 的 SQL Editor 執行設定教學中的 SQL，再重新整理頁面。</div>';
+    $('quickCount').textContent = ''; $('quickDoneHead').classList.add('hide'); $('quickDoneList').innerHTML = ''; return;
+  }
+  const open = quick.filter(q => !q.done), done = quick.filter(q => q.done), asc = ui.quickOrder === 'old';
+  open.sort((a, b) => (asc ? 1 : -1) * (a.created_at || '').localeCompare(b.created_at || ''));
+  done.sort((a, b) => (b.done_at || b.created_at || '').localeCompare(a.done_at || a.created_at || ''));
+  $('quickCount').textContent = `未完成 ${open.length} · 已完成 ${done.length}`;
+  $('quickOrderBtn').textContent = asc ? '⇅ 最舊在上' : '⇅ 最新在上';
+  host.innerHTML = open.length ? open.map(quickItemHtml).join('') : `<div class="empty">${quick.length ? '全部完成了，好棒 ✓' : '還沒有項目。<br>在上方輸入第一件事吧！'}</div>`;
+  $('quickDoneHead').classList.toggle('hide', !done.length);
+  $('quickDoneToggle').textContent = `${ui.quickShowDone ? '▾' : '▸'} 已完成 ${done.length} 項`;
+  $('quickClearBtn').classList.toggle('hide', !ui.quickShowDone);
+  $('quickDoneList').innerHTML = ui.quickShowDone ? done.map(quickItemHtml).join('') : '';
+  const ed = $('quickEditInput'); if (ed) { ed.focus(); ed.setSelectionRange(ed.value.length, ed.value.length); }
+}
+async function loadQuick(silent) {
+  if (!user) return;
+  const {data, error} = await db.from('quick_todos').select('*').order('created_at', {ascending: false}).limit(2000);
+  if (error) {
+    if (/quick_todos/.test(error.message || '') && /table|relation|schema cache/i.test(error.message || '')) { quickOk = false; renderQuick(); }
+    else if (!silent) toast('讀取簡易清單失敗：' + error.message, 'error');
+    return;
+  }
+  quickOk = true; quickLoaded = true; quick = data || []; if (quickEditId === null) renderQuick();
+}
+function autoGrowQuick() { const t = $('quickText'); t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight, 180) + 'px'; }
+async function addQuick() {
+  if (quickBusy) return;
+  const lines = $('quickText').value.split(/\r?\n/).map(l => l.replace(/^\s*(?:[-*•·☐☑]|\[[ xX]?\]|\d+[.)、])\s*/, '').trim()).filter(Boolean).map(l => l.slice(0, 200)).slice(0, 50);
+  if (!lines.length) { toast('請先輸入內容', 'error'); $('quickText').focus(); return; }
+  quickBusy = true; $('quickAddBtn').disabled = true; lastWrite = Date.now();
+  const base = Date.now();
+  const {data, error} = await db.from('quick_todos').insert(lines.map((content, i) => ({user_id: user.id, content, created_at: new Date(base + i).toISOString()}))).select();
+  quickBusy = false; $('quickAddBtn').disabled = false;
+  if (error) { toast('新增失敗：' + quickErr(error), 'error'); return; }
+  quickOk = true; quickLoaded = true; quick = (data || []).concat(quick);
+  $('quickText').value = ''; autoGrowQuick(); renderQuick();
+  if (window.matchMedia('(pointer:fine)').matches) $('quickText').focus();
+}
+async function toggleQuick(id, checked) {
+  const q = byQuick(id); if (!q) return;
+  const prev = {done: q.done, done_at: q.done_at};
+  q.done = checked; q.done_at = checked ? new Date().toISOString() : null; renderQuick(); lastWrite = Date.now();
+  const {error} = await db.from('quick_todos').update({done: q.done, done_at: q.done_at}).eq('id', q.id);
+  if (error) { Object.assign(q, prev); renderQuick(); toast('更新失敗：' + quickErr(error), 'error'); }
+}
+async function saveQuickEdit(id) {
+  const inp = $('quickEditInput'), q = byQuick(id); if (!q || !inp) return;
+  const content = inp.value.trim().slice(0, 200);
+  if (!content) { toast('內容不能是空的（要刪除請按 ⌫）', 'error'); return; }
+  quickEditId = null;
+  if (content === q.content) { renderQuick(); return; }
+  const prev = q.content; q.content = content; renderQuick(); lastWrite = Date.now();
+  const {error} = await db.from('quick_todos').update({content}).eq('id', q.id);
+  if (error) { q.content = prev; renderQuick(); toast('儲存失敗：' + quickErr(error), 'error'); }
+}
+async function deleteQuick(id) {
+  const idx = quick.findIndex(x => sameId(x.id, id)); if (idx < 0) return;
+  const q = quick[idx]; quick.splice(idx, 1); renderQuick(); lastWrite = Date.now();
+  const {error} = await db.from('quick_todos').delete().eq('id', q.id);
+  if (error) { quick.splice(idx, 0, q); renderQuick(); toast('刪除失敗：' + quickErr(error), 'error'); return; }
+  toast('已刪除', {label: '復原', fn: async () => {
+    lastWrite = Date.now();
+    const {data, error: e2} = await db.from('quick_todos').insert(q).select().single();
+    if (e2) { toast('復原失敗：' + quickErr(e2), 'error'); return; }
+    quick.push(data); renderQuick();
+  }});
+}
+async function clearDoneQuick() {
+  const done = quick.filter(q => q.done); if (!done.length) return;
+  quick = quick.filter(q => !q.done); renderQuick(); lastWrite = Date.now();
+  const {error} = await db.from('quick_todos').delete().in('id', done.map(q => q.id));
+  if (error) { quick = quick.concat(done); renderQuick(); toast('清除失敗：' + quickErr(error), 'error'); return; }
+  toast(`已清除 ${done.length} 項已完成`, {label: '復原', fn: async () => {
+    lastWrite = Date.now();
+    const {data, error: e2} = await db.from('quick_todos').insert(done).select();
+    if (e2) { toast('復原失敗：' + quickErr(e2), 'error'); return; }
+    quick = quick.concat(data || []); renderQuick();
+  }});
+}
+function exportQuick() {
+  if (!quickOk) { toast('簡易清單尚未啟用，沒有資料可匯出', 'error'); return; }
+  const blob = new Blob([JSON.stringify(quick, null, 2)], {type: 'application/json'});
+  const url = URL.createObjectURL(blob), a = document.createElement('a');
+  a.href = url; a.download = `quick-backup-${dayKey(new Date())}.json`; a.click(); URL.revokeObjectURL(url);
+}
+function onQuickClick(e) {
+  if (e.target.closest('a')) return;
+  const b = e.target.closest('[data-qaction]'); if (!b) return;
+  const a = b.dataset.qaction, id = b.dataset.id;
+  if (a === 'edit') { quickEditId = id; renderQuick(); }
+  else if (a === 'delete') deleteQuick(id);
+  else if (a === 'saveedit') saveQuickEdit(id);
+  else if (a === 'canceledit') { quickEditId = null; renderQuick(); }
+}
+function onQuickChange(e) { if (e.target.dataset.qaction === 'toggle') toggleQuick(e.target.dataset.id, e.target.checked); }
+function onQuickKey(e) {
+  if (e.target.id !== 'quickEditInput') return;
+  const id = e.target.closest('.qitem').dataset.id;
+  if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); saveQuickEdit(id); }
+  if (e.key === 'Escape') { quickEditId = null; renderQuick(); }
+}
+
 /* ---------- 外觀 ---------- */
 const BG_COLORS = {bright: '#FFFBE8', soft: '#F2EAD0', dim: '#E6DCBD'};
 function loadAppearance() {
@@ -762,8 +910,8 @@ async function showSession(session) {
   $('appPanel').classList.toggle('hide', !user);
   $('menuBtn').classList.toggle('hide', !user);
   $('menuUser').textContent = user?.email || '';
-  if (user) { setStatus('已登入，正在同步'); await loadSettings(); await loadTasks(); subscribe(); setPage(ui.page); if (ui.page !== 'board') loadNotes(true); }
-  else { unsubscribe(); tasks = []; notes = []; notesLoaded = false; render(); renderBoard(); setStatus('尚未登入'); }
+  if (user) { setStatus('已登入，正在同步'); await loadSettings(); await loadTasks(); subscribe(); setPage(ui.page); if (ui.page !== 'board') loadNotes(true); if (ui.page !== 'quick') loadQuick(true); }
+  else { unsubscribe(); tasks = []; notes = []; notesLoaded = false; quick = []; quickLoaded = false; quickEditId = null; render(); renderBoard(); renderQuick(); setStatus('尚未登入'); }
 }
 async function auth(mode) {
   const email = $('email').value.trim(), password = $('password').value;
@@ -800,7 +948,7 @@ async function loadTasks(silent) {
   const {data, error} = await db.from('tasks').select('*').order('created_at', {ascending: false});
   if (error) { setStatus('同步失敗', 'bad'); if (!silent) toast('讀取雲端失敗：' + error.message, 'error'); return; }
   tasks = data || []; lastLoad = Date.now();
-  if (tasks.length) { setExtra('tags' in tasks[0] && 'subtasks' in tasks[0]); setRepeat('repeat_every' in tasks[0]); }
+  if (tasks.length) { setExtra('tags' in tasks[0] && 'subtasks' in tasks[0]); setRepeat('repeat_every' in tasks[0]); setAnchor('repeat_anchor' in tasks[0]); }
   setStatus('雲端已同步', 'ok'); render(); checkReminders();
 }
 function subscribe() {
@@ -812,6 +960,9 @@ function subscribe() {
     }).on('postgres_changes', {event: '*', schema: 'public', table: 'notes'}, () => {
       if (Date.now() - lastWrite < 1500) return;
       clearTimeout(noteTimer); noteTimer = setTimeout(() => loadNotes(true), 500);
+    }).on('postgres_changes', {event: '*', schema: 'public', table: 'quick_todos'}, () => {
+      if (Date.now() - lastWrite < 1500) return;
+      clearTimeout(quickTimer); quickTimer = setTimeout(() => loadQuick(true), 500);
     }).subscribe();
   } catch (e) { channel = null; }
 }
@@ -981,8 +1132,8 @@ function removeFiles(paths) { paths = (paths || []).filter(Boolean); if (paths.l
 /* ---------- 新增 / 修改 / 刪除 ---------- */
 /* ---------- 標籤 / 子任務 / 欄位相容 ---------- */
 const EXTRA_KEYS = ['subtasks', 'tags'];
-let repeatOk = true, repeatWarned = false;
-const strip = o => { const r = {...o}; if (!extraOk) EXTRA_KEYS.forEach(k => delete r[k]); if (!repeatOk) delete r.repeat_every; return r; };
+let repeatOk = true, repeatWarned = false, anchorOk = true, anchorWarned = false;
+const strip = o => { const r = {...o}; if (!extraOk) EXTRA_KEYS.forEach(k => delete r[k]); if (!repeatOk) delete r.repeat_every; if (!anchorOk) { if (r.repeat_anchor) warnAnchor(); delete r.repeat_anchor; } return r; };
 function setExtra(ok) {
   extraOk = ok; document.body.classList.toggle('noextra', !ok);
   if (!ok && !extraWarned) { extraWarned = true; toast('尚未新增「子任務／標籤」欄位，請先到 Supabase 執行設定教學中的 SQL', {kind: 'error', ttl: 9000}); }
@@ -991,12 +1142,27 @@ function setRepeat(ok) {
   repeatOk = ok;
   if (!ok && !repeatWarned) { repeatWarned = true; toast('尚未新增「自訂重複間隔」欄位，請先到 Supabase 執行設定教學中的 SQL，在那之前自訂間隔會被當成每 1 次', {kind: 'error', ttl: 10000}); }
 }
+function setAnchor(ok) { anchorOk = ok; }
+function warnAnchor() {
+  if (anchorWarned) return; anchorWarned = true;
+  toast('尚未新增「每月固定日」欄位，請先到 Supabase 執行設定教學中的 SQL，在那之前每月 29～31 日的待辦會在短月份後往前偏移', {kind: 'error', ttl: 10000});
+}
+// 每月 29～31 日的待辦：記住原本想要的日子，短月份（如 2 月）過後會回到 31 日；月底待辦就是靠它
+function calcAnchor(type, d, old) {
+  if (type !== '每月' || !d || Number.isNaN(d.getTime())) return null;
+  const day = d.getDate(), last = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+  if (day >= 29) return day;
+  const o = parseInt(old, 10);
+  if (o >= 29 && day === Math.min(o, last)) return o;
+  return null;
+}
 async function withFallback(run, payload) {
   let r = await run(strip(payload));
   if (r.error) {
     const m = r.error.message || ''; let changed = false;
     if (extraOk && /subtasks|tags/.test(m)) { setExtra(false); changed = true; }
     if (repeatOk && /repeat_every/.test(m)) { setRepeat(false); changed = true; }
+    if (anchorOk && /repeat_anchor/.test(m)) { setAnchor(false); changed = true; }
     if (changed) r = await run(strip(payload));
   }
   return r;
@@ -1073,7 +1239,7 @@ async function addTask() {
   if (!due && selectedDate) { const [y, m, d] = selectedDate.split('-').map(Number); due = new Date(y, m - 1, d, 18, 0); }
   const rp = p.repeat ? {type: p.repeat, every: p.every || 1} : readRepeat('newRepeat', 'newRepeatN', 'newRepeatUnit');
   const payload = {user_id: user.id, title: p.title, category: p.category || $('newCategory').value, priority: p.priority || $('newPriority').value,
-    due_at: due && !Number.isNaN(due.getTime()) ? due.toISOString() : null, repeat_type: rp.type, repeat_every: rp.every, completed: false, notes: $('newNotes').value.trim(), attachments: [],
+    due_at: due && !Number.isNaN(due.getTime()) ? due.toISOString() : null, repeat_type: rp.type, repeat_every: rp.every, repeat_anchor: calcAnchor(rp.type, due, null), completed: false, notes: $('newNotes').value.trim(), attachments: [],
     tags: normTags((p.tags || []).concat(parseTagsInput($('newTags').value))), subtasks: parseSubsText($('newSubs').value)};
   busy = true; $('addBtn').disabled = true;
   let uploaded = [];
@@ -1102,7 +1268,7 @@ function nextDue(t) {
     const j = k * step; const n = new Date(base);
     if (t.repeat_type === '每天') n.setDate(base.getDate() + j);
     else if (t.repeat_type === '每週') n.setDate(base.getDate() + 7 * j);
-    else { n.setDate(1); n.setMonth(base.getMonth() + j); n.setDate(Math.min(base.getDate(), new Date(n.getFullYear(), n.getMonth() + 1, 0).getDate())); }
+    else { n.setDate(1); n.setMonth(base.getMonth() + j); n.setDate(Math.min(parseInt(t.repeat_anchor, 10) || base.getDate(), new Date(n.getFullYear(), n.getMonth() + 1, 0).getDate())); }
     if (n > now) return n;
   }
   return null;
@@ -1113,7 +1279,7 @@ async function spawnNext(t) {
   const iso = due ? due.toISOString() : null;
   if (tasks.some(x => !x.completed && x.title === t.title && x.repeat_type === t.repeat_type && (x.due_at || null) === iso)) return null;
   lastWrite = Date.now();
-  const {data, error} = await dbInsert({user_id: user.id, title: t.title, category: t.category, priority: t.priority, due_at: iso, repeat_type: t.repeat_type, repeat_every: t.repeat_every || 1, completed: false, notes: t.notes || '', attachments: [], tags: t.tags || [], subtasks: (t.subtasks || []).map(x => ({...x, done: false}))});
+  const {data, error} = await dbInsert({user_id: user.id, title: t.title, category: t.category, priority: t.priority, due_at: iso, repeat_type: t.repeat_type, repeat_every: t.repeat_every || 1, repeat_anchor: t.repeat_anchor || null, completed: false, notes: t.notes || '', attachments: [], tags: t.tags || [], subtasks: (t.subtasks || []).map(x => ({...x, done: false}))});
   if (error) { toast('原事項已完成，但建立下一次重複事項失敗：' + error.message, 'error'); return null; }
   tasks.unshift(data); render(); return data;
 }
@@ -1164,7 +1330,7 @@ async function saveEdit() {
   try {
     uploaded = await uploadAttachments(editPending, 'editMsg');
     const er = readRepeat('editRepeat', 'editRepeatN', 'editRepeatUnit');
-    const patch = {title, category: $('editCategory').value, priority: $('editPriority').value, due_at: inputToIso($('editDue').value), repeat_type: er.type, repeat_every: er.every, notes: $('editNotes').value.trim(), attachments: editAtt.concat(uploaded), tags: normTags(parseTagsInput($('editTags').value)), subtasks: cleanSubs(editSubsArr), updated_at: new Date().toISOString()};
+    const patch = {title, category: $('editCategory').value, priority: $('editPriority').value, due_at: inputToIso($('editDue').value), repeat_type: er.type, repeat_every: er.every, repeat_anchor: calcAnchor(er.type, $('editDue').value ? new Date($('editDue').value) : null, (byId(id) || {}).repeat_anchor), notes: $('editNotes').value.trim(), attachments: editAtt.concat(uploaded), tags: normTags(parseTagsInput($('editTags').value)), subtasks: cleanSubs(editSubsArr), updated_at: new Date().toISOString()};
     lastWrite = Date.now();
     const {data, error} = await dbUpdate(id, patch);
     if (error) throw error;
@@ -1201,7 +1367,7 @@ async function importData(file) {
     if (!Array.isArray(data)) throw Error('檔案格式不正確');
     const rows = data.filter(t => t && typeof t.title === 'string' && t.title.trim()).map(t => ({user_id: user.id, title: t.title, category: CATS.includes(t.category) ? t.category : '生活',
       priority: ['高', '普通', '低'].includes(t.priority) ? t.priority : '普通', due_at: t.due_at || null, completed: !!t.completed,
-      repeat_type: ['每天', '每週', '每月', '不重複'].includes(t.repeat_type) ? t.repeat_type : '不重複', repeat_every: Number.isInteger(t.repeat_every) && t.repeat_every >= 1 && t.repeat_every <= 365 ? t.repeat_every : 1, notes: typeof t.notes === 'string' ? t.notes : '', attachments: Array.isArray(t.attachments) ? t.attachments : [],
+      repeat_type: ['每天', '每週', '每月', '不重複'].includes(t.repeat_type) ? t.repeat_type : '不重複', repeat_every: Number.isInteger(t.repeat_every) && t.repeat_every >= 1 && t.repeat_every <= 365 ? t.repeat_every : 1, repeat_anchor: Number.isInteger(t.repeat_anchor) && t.repeat_anchor >= 1 && t.repeat_anchor <= 31 ? t.repeat_anchor : null, notes: typeof t.notes === 'string' ? t.notes : '', attachments: Array.isArray(t.attachments) ? t.attachments : [],
       tags: normTags(Array.isArray(t.tags) ? t.tags : []), subtasks: cleanSubs(t.subtasks)}));
     if (!rows.length) throw Error('沒有可匯入的待辦事項');
     if (!confirm(`將匯入 ${rows.length} 項待辦，是否繼續？`)) return;
@@ -1394,6 +1560,13 @@ $('editSubs').addEventListener('keydown', e => {
   if (e.key === 'ArrowUp') { e.preventDefault(); moveSub(i, i - 1); }
   if (e.key === 'ArrowDown') { e.preventDefault(); moveSub(i, i + 1); }
 });
+$('quickText').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); addQuick(); } });
+$('quickText').addEventListener('input', autoGrowQuick);
+$('quickAddBtn').addEventListener('click', addQuick);
+$('quickOrderBtn').addEventListener('click', () => { ui.quickOrder = ui.quickOrder === 'old' ? 'new' : 'old'; saveUi(); renderQuick(); });
+$('quickDoneToggle').addEventListener('click', () => { ui.quickShowDone = !ui.quickShowDone; saveUi(); renderQuick(); });
+$('quickClearBtn').addEventListener('click', clearDoneQuick);
+['quickList', 'quickDoneList'].forEach(id => { $(id).addEventListener('click', onQuickClick); $(id).addEventListener('change', onQuickChange); $(id).addEventListener('keydown', onQuickKey); });
 $('pageTabs').addEventListener('click', e => { const b = e.target.closest('button[data-page]'); if (b) setPage(b.dataset.page); });
 $('notePostBtn').addEventListener('click', postNote);
 $('noteText').addEventListener('keydown', e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); postNote(); } });
@@ -1451,6 +1624,7 @@ $('menu').addEventListener('click', async e => {
   if (k === 'refresh') await loadTasks();
   if (k === 'export') exportData();
   if (k === 'exportnotes') exportNotes();
+  if (k === 'exportquick') exportQuick();
   if (k === 'import') $('importFile').click();
   if (k === 'logout') { await db.auth.signOut(); await showSession(null); }
   if (k === 'notify') await onNotifyClick();
@@ -1464,11 +1638,11 @@ document.addEventListener('keydown', e => {
   if (e.metaKey || e.ctrlKey || e.altKey || !user) return;
   const tag = (document.activeElement && document.activeElement.tagName) || '';
   if (/INPUT|TEXTAREA|SELECT/.test(tag) || !$('editModal').classList.contains('hide') || !$('settingsModal').classList.contains('hide') || !$('appearanceModal').classList.contains('hide') || !$('noteModal').classList.contains('hide') || !$('pwModal').classList.contains('hide')) return;
-  const onBoard = ui.page === 'board';
-  if (e.key === 'n' || e.key === 'N') { e.preventDefault(); (onBoard ? $('noteText') : $('newTitle')).focus(); }
-  if (e.key === '/') { e.preventDefault(); (onBoard ? $('noteSearch') : $('searchText')).focus(); }
+  const pg = ui.page;
+  if (e.key === 'n' || e.key === 'N') { e.preventDefault(); (pg === 'board' ? $('noteText') : pg === 'quick' ? $('quickText') : $('newTitle')).focus(); }
+  if (e.key === '/') { e.preventDefault(); (pg === 'board' ? $('noteSearch') : pg === 'quick' ? $('quickText') : $('searchText')).focus(); }
 });
-document.addEventListener('visibilitychange', () => { if (!document.hidden && user && Date.now() - lastLoad > 30000) { loadTasks(true); loadNotes(true); } });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && user && Date.now() - lastLoad > 30000) { loadTasks(true); loadNotes(true); loadQuick(true); } });
 window.addEventListener('online', () => { if (user) loadTasks(true); });
 window.addEventListener('offline', () => setStatus('離線中', 'bad'));
 setInterval(checkReminders, 30000);
@@ -1483,9 +1657,9 @@ db.auth.onAuthStateChange((event, session) => {
 applyAppearance(loadAppearance());
 if ('serviceWorker' in navigator) { window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {})); }
 $('sortBy').value = ui.sort;
-if (ui.page !== 'board') ui.page = 'todo';
+if (!['board', 'quick'].includes(ui.page)) ui.page = 'todo';
 if (!VIEW_NAMES[ui.view]) ui.view = 'open';
-render(); renderBoard(); setPage(ui.page);
+render(); renderBoard(); renderQuick(); setPage(ui.page);
 (async () => { const {data} = await db.auth.getSession(); await showSession(data.session); })();
 })();
 </script>
