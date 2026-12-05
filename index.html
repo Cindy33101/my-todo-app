@@ -137,6 +137,8 @@ button.tag{border:0;font-family:inherit;cursor:pointer}
 .quicktools{display:flex;gap:8px;margin:0 0 8px}
 .quickdonehead{display:flex;justify-content:space-between;align-items:center;margin:14px 2px 6px}
 @media(max-width:520px){.pagetabs button{font-size:14px;padding:10px 2px}}
+.pagetabs button{white-space:nowrap}
+@media(max-width:400px){.pagetabs .ic{display:none}.pagetabs button{font-size:13.5px}}
 .pagetabs button{flex:1;border:0;background:none;border-radius:11px;padding:10px;font-weight:max(650,calc(var(--fw) + 50));min-height:42px}
 .pagetabs button.active{background:var(--card);box-shadow:var(--shadow)}
 .note{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:13px 14px;box-shadow:var(--shadow)}
@@ -274,10 +276,10 @@ body.noextra .extra-ui{display:none!important}
 
 <section id="appPanel" class="hide">
   <nav class="pagetabs" id="pageTabs" aria-label="頁面">
-    <button type="button" data-page="todo">📋 待辦清單</button>
-    <button type="button" data-page="work">💼 工作</button>
-    <button type="button" data-page="assign">⚡ 臨時交辦</button>
-    <button type="button" data-page="board">📝 留言板</button>
+    <button type="button" data-page="todo"><span class="ic">📅</span> 生活行事曆</button>
+    <button type="button" data-page="work"><span class="ic">💼</span> 工作</button>
+    <button type="button" data-page="assign"><span class="ic">⚡</span> 臨時交辦</button>
+    <button type="button" data-page="board"><span class="ic">📝</span> 留言板</button>
   </nav>
   <div id="todoPage">
   <section class="panel composer" aria-label="新增待辦">
@@ -351,7 +353,7 @@ body.noextra .extra-ui{display:none!important}
     <div id="assignList" class="quicklist"></div>
     <div id="assignDoneHead" class="quickdonehead hide"><button type="button" class="linkbtn" id="assignDoneToggle"></button><button type="button" class="linkbtn" id="assignClearBtn">清除已完成</button></div>
     <div id="assignDoneList" class="quicklist"></div>
-    <p class="foot">臨時被交辦的事，每則一定要有日期；有好幾行就寫在同一則裡。點內容可以修改，做完就勾選。需要重複、提醒或子任務的，請用「待辦清單」或「工作」。</p>
+    <p class="foot">臨時被交辦的事，每則一定要有日期；有好幾行就寫在同一則裡。點內容可以修改，做完就勾選。需要重複、提醒或子任務的，請用「生活行事曆」或「工作」。</p>
   </div>
 
   <div id="boardPage" class="hide">
@@ -736,7 +738,7 @@ async function noteToTask(id) {
   const {data, error} = await dbInsert({user_id: user.id, title, category: '生活', priority: '普通', due_at: null, repeat_type: '不重複', repeat_every: 1, completed: false, notes: lines.slice(1).join('\n').slice(0, 2000), attachments: [], tags: normTags(extractTags(n.content)), subtasks: []});
   if (error) { toast('轉成待辦失敗：' + error.message, 'error'); return; }
   lastWrite = Date.now(); tasks.unshift(data); render();
-  toast('已轉成待辦（附件不會一起複製）', {label: '前往待辦', fn: () => setPage('todo'), ttl: 6000});
+  toast('已轉成待辦（附件不會一起複製）', {label: '前往生活行事曆', fn: () => setPage('todo'), ttl: 6000});
 }
 function renderNoteExisting() {
   $('noteEditExisting').innerHTML = editNoteAtt.map((a, i) => `<div class="attrow"><a href="#" data-attachment-path="${escapeHtml(a.path || '')}" data-legacy-url="">📎 ${escapeHtml(a.name || '附件')}</a><button type="button" class="iconbtn" data-rm-natt="${i}" aria-label="移除附件">✕</button></div>`).join('');
@@ -1114,7 +1116,7 @@ function renderCalendar() {
 function render() {
   renderTabs(); renderTagChips(); renderCalendar(); renderTagPicks();
   const list = visibleTasks();
-  $('listTitle').textContent = (ui.page === 'work' ? '工作 · ' : '') + (selectedDate ? selectedDate.slice(5).replace('-', '/') + ' · ' : '') + VIEW_NAMES[ui.view];
+  $('listTitle').textContent = (ui.page === 'work' ? '工作 · ' : '生活 · ') + (selectedDate ? selectedDate.slice(5).replace('-', '/') + ' · ' : '') + VIEW_NAMES[ui.view];
   $('resultCount').textContent = `${list.length} 項`;
   const host = $('taskList');
   if (!list.length) {
