@@ -122,6 +122,14 @@ button.tag{border:0;font-family:inherit;cursor:pointer}
 .qbody .qtext{white-space:pre-wrap}
 .qbody input[type=date]{width:auto;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:var(--card)}
 .qbody textarea.notetext{width:100%;padding:10px 12px;border:1px solid var(--accent);border-radius:10px;background:var(--card);outline:none;resize:vertical;line-height:1.55}
+.agroup{margin-bottom:6px}
+.aghead{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:14px 2px 5px;flex-wrap:wrap}
+.aprog{font-size:12.5px;color:var(--muted)}
+.pbar{height:5px;border-radius:99px;background:var(--soft2);overflow:hidden;margin:0 2px 8px}
+.pbar i{display:block;height:100%;background:var(--green);border-radius:99px}
+.atitle{display:flex;align-items:flex-start;gap:8px;flex-wrap:wrap}
+.atitle .qtext{flex:0 1 auto}
+.qitem .subs{margin-top:6px}
 .assignchips{display:flex;flex-wrap:wrap;gap:6px}
 .datefield{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .datefield input[type=date]{padding:9px 10px;border:1px solid var(--line);border-radius:10px;background:var(--card);min-height:40px}
@@ -342,7 +350,8 @@ body.noextra .extra-ui{display:none!important}
 
   <div id="assignPage" class="hide">
     <section class="panel composer" aria-label="新增臨時交辦">
-      <textarea id="assignText" class="notetext" rows="3" maxlength="2000" placeholder="寫下臨時交辦的事，可以多行（Ctrl/⌘ + Enter 加入）" aria-label="臨時交辦內容"></textarea>
+      <textarea id="assignText" class="notetext" rows="3" maxlength="2000" placeholder="第一行寫交辦事項，下面每一行是一個子任務（可分別勾選）。Ctrl/⌘ + Enter 加入" aria-label="臨時交辦內容"></textarea>
+      <div class="hint" id="assignPreview" aria-live="polite"></div>
       <div class="noterow">
         <div class="datefield"><label for="assignDate">日期</label><input id="assignDate" type="date" required>
           <div class="assignchips" id="assignChips"><button type="button" class="chip" data-q="today">今天</button><button type="button" class="chip" data-q="tomorrow">明天</button><button type="button" class="chip" data-q="fri">本週五</button><button type="button" class="chip" data-q="nextmon">下週一</button></div></div>
@@ -353,7 +362,7 @@ body.noextra .extra-ui{display:none!important}
     <div id="assignList" class="quicklist"></div>
     <div id="assignDoneHead" class="quickdonehead hide"><button type="button" class="linkbtn" id="assignDoneToggle"></button><button type="button" class="linkbtn" id="assignClearBtn">清除已完成</button></div>
     <div id="assignDoneList" class="quicklist"></div>
-    <p class="foot">臨時被交辦的事，每則一定要有日期；有好幾行就寫在同一則裡。點內容可以修改，做完就勾選。需要重複、提醒或子任務的，請用「生活行事曆」或「工作」。</p>
+    <p class="foot">臨時被交辦的事，每則一定要有日期。第一行寫交辦事項，下面每一行是一個子任務，可以分別勾選；同一天的事項會集中在同一個日期底下，一眼看出還有哪些沒做。點內容可以修改。需要重複或提醒的，請用「生活行事曆」或「工作」。</p>
   </div>
 
   <div id="boardPage" class="hide">
@@ -777,6 +786,7 @@ const noteNew = pendingList('noteFiles', 'noteFileList'), noteEdit = pendingList
 const byAssign = id => assigns.find(a => sameId(a.id, id));
 const assignErr = e => { const m = (e && e.message) || String(e); return /assignments/.test(m) && /table|relation|schema cache/i.test(m) ? '尚未建立 assignments 資料表，請先到 Supabase 執行設定教學中的 SQL' : m; };
 const linkText = raw => escapeHtml(raw).split(/(https?:\/\/[^\s<\u3000-\u303f\uff00-\uffef\u4e00-\u9fff]+)/g).map((p, i) => i % 2 ? linkify(p) : p).join('');
+let assignItemsOk = true, assignItemsWarned = false;
 function assignDateLabel(ds, done) {
   const [y, m, d] = String(ds || '').split('-').map(Number);
   if (!y) return {text: '未填日期', cls: 'late'};
@@ -795,11 +805,59 @@ function setAssignDate(inputId, kind) {
   if (kind === 'nextmon') d.setDate(d.getDate() + ((1 - day + 7) % 7 || 7));
   $(inputId).value = dayKey(d);
 }
+// 第一行＝交辦事項，其餘每一行＝一個子任務
+const cleanLine = l => l.replace(/^\s*(?:[-*•·☐☑]|\[[ xX]?\]|\d+[.)、])\s*/, '').trim();
+function parseAssignText(raw) {
+  const lines = String(raw || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  if (!lines.length) return null;
+  const content = (cleanLine(lines[0]) || lines[0]).slice(0, 200);
+  const items = lines.slice(1).map(cleanLine).filter(Boolean).slice(0, 30).map(t => ({id: rid(), text: t.slice(0, 200), done: false}));
+  return {content, items};
+}
+const assignText = a => [a.content, ...(a.items || []).map(x => x.text)].join('\n');
+const assignUnits = a => (a.items && a.items.length) ? {total: a.items.length, done: a.items.filter(x => x.done).length} : {total: 1, done: a.done ? 1 : 0};
+function syncAssignDone(a) {
+  if (!a.items || !a.items.length) return;
+  const all = a.items.every(x => x.done);
+  if (all && !a.done) { a.done = true; a.done_at = new Date().toISOString(); }
+  else if (!all && a.done) { a.done = false; a.done_at = null; }
+}
+function foldItems(p) {
+  if (!p.items) return p;
+  const r = {...p}; if (r.content !== undefined) r.content = [r.content, ...p.items.map(x => x.text)].join('\n').slice(0, 2000); delete r.items; return r;
+}
+async function assignWrite(run, payload) {
+  const strip = p => { if (assignItemsOk) return p; const r = {...p}; delete r.items; return r; };
+  let r = await run(assignItemsOk ? payload : foldItems(payload));
+  if (r.error && assignItemsOk && /items/.test(r.error.message || '') && /column|schema cache/i.test(r.error.message || '')) {
+    assignItemsOk = false;
+    if (!assignItemsWarned) { assignItemsWarned = true; toast('尚未新增「子任務」欄位，請先到 Supabase 執行設定教學中的 SQL；在那之前子任務會併在內文裡', {kind: 'error', ttl: 9000}); }
+    r = await run(strip(foldItems(payload)));
+  }
+  return r;
+}
+function assignGroups() {
+  const m = new Map();
+  assigns.forEach(a => { const k = a.due_date || '9999-12-31'; if (!m.has(k)) m.set(k, []); m.get(k).push(a); });
+  return [...m.entries()].map(([date, list]) => {
+    list.sort((x, y) => (x.created_at || '').localeCompare(y.created_at || ''));
+    let total = 0, done = 0; list.forEach(a => { const u = assignUnits(a); total += u.total; done += u.done; });
+    return {date, list, total, done, open: total - done};
+  });
+}
 function assignItemHtml(a) {
-  const id = escapeHtml(a.id);
-  if (sameId(assignEditId, a.id)) return `<div class="qitem" data-id="${id}"><input type="checkbox" class="check" disabled aria-hidden="true"><div class="qbody"><textarea id="assignEditText" class="notetext" rows="3" maxlength="2000" aria-label="編輯內容">${escapeHtml(a.content)}</textarea><div class="datefield" style="margin-top:8px"><label for="assignEditDate">日期</label><input id="assignEditDate" type="date" value="${escapeHtml(a.due_date || '')}"></div></div><div class="qbtns"><button class="iconbtn" data-aaction="saveedit" data-id="${id}" aria-label="儲存">✓</button><button class="iconbtn" data-aaction="canceledit" data-id="${id}" aria-label="取消">✕</button></div></div>`;
-  const dl = assignDateLabel(a.due_date, a.done);
-  return `<div class="qitem ${a.done ? 'done' : ''}" data-id="${id}"><input class="check" type="checkbox" data-aaction="toggle" data-id="${id}" aria-label="完成" ${a.done ? 'checked' : ''}><div class="qbody"><div class="meta" style="margin:0 0 5px"><span class="tag ${dl.cls}">📅 ${escapeHtml(dl.text)}</span></div><div class="qtext" data-aaction="edit" data-id="${id}">${linkText(a.content)}</div></div><div class="qbtns"><button class="iconbtn" data-aaction="edit" data-id="${id}" aria-label="編輯">✎</button><button class="iconbtn" data-aaction="delete" data-id="${id}" aria-label="刪除">⌫</button></div></div>`;
+  const id = escapeHtml(a.id), subs = Array.isArray(a.items) ? a.items : [];
+  if (sameId(assignEditId, a.id)) return `<div class="qitem" data-id="${id}"><input type="checkbox" class="check" disabled aria-hidden="true"><div class="qbody"><textarea id="assignEditText" class="notetext" rows="${Math.min(10, 3 + subs.length)}" maxlength="2000" aria-label="編輯內容">${escapeHtml(assignText(a))}</textarea><div class="muted" style="font-size:12px;margin-top:4px">第一行是交辦事項，其餘每行是一個子任務（沒改的子任務會保留勾選狀態）</div><div class="datefield" style="margin-top:8px"><label for="assignEditDate">日期</label><input id="assignEditDate" type="date" value="${escapeHtml(a.due_date || '')}"></div></div><div class="qbtns"><button class="iconbtn" data-aaction="saveedit" data-id="${id}" aria-label="儲存">✓</button><button class="iconbtn" data-aaction="canceledit" data-id="${id}" aria-label="取消">✕</button></div></div>`;
+  const btns = `<div class="qbtns"><button class="iconbtn" data-aaction="edit" data-id="${id}" aria-label="編輯">✎</button><button class="iconbtn" data-aaction="delete" data-id="${id}" aria-label="刪除">⌫</button></div>`;
+  if (subs.length) {
+    const d = subs.filter(x => x.done).length, full = d === subs.length;
+    return `<div class="qitem ${full ? 'done' : ''}" data-id="${id}"><div class="qbody"><div class="atitle"><span class="qtext" data-aaction="edit" data-id="${id}">${linkText(a.content)}</span><span class="tag prog ${full ? 'full' : ''}">☑ ${d}/${subs.length}</span></div><ul class="subs">${subs.map(x => `<li class="${x.done ? 'done' : ''}"><label><input type="checkbox" data-aaction="subtoggle" data-id="${id}" data-sid="${escapeHtml(x.id)}" ${x.done ? 'checked' : ''}><span>${linkText(x.text)}</span></label></li>`).join('')}</ul></div>${btns}</div>`;
+  }
+  return `<div class="qitem ${a.done ? 'done' : ''}" data-id="${id}"><input class="check" type="checkbox" data-aaction="toggle" data-id="${id}" aria-label="完成" ${a.done ? 'checked' : ''}><div class="qbody"><div class="qtext" data-aaction="edit" data-id="${id}">${linkText(a.content)}</div></div>${btns}</div>`;
+}
+function assignGroupHtml(g) {
+  const dl = assignDateLabel(g.date, g.open === 0), pct = g.total ? Math.round(g.done / g.total * 100) : 0;
+  return `<section class="agroup"><div class="aghead"><span class="tag ${dl.cls}">📅 ${escapeHtml(dl.text)}</span><span class="aprog">${g.open ? `尚有 ${g.open} 項未完成 · ` : '全部完成 · '}${g.done}/${g.total}</span></div><div class="pbar" aria-hidden="true"><i style="width:${pct}%"></i></div><div class="quicklist">${g.list.map(assignItemHtml).join('')}</div></section>`;
 }
 function renderAssign() {
   const host = $('assignList');
@@ -807,17 +865,21 @@ function renderAssign() {
     host.innerHTML = '<div class="empty">臨時交辦尚未啟用。<br>請先到 Supabase 的 SQL Editor 執行設定教學中的 SQL，再重新整理頁面。</div>';
     $('assignCount').textContent = ''; $('assignDoneHead').classList.add('hide'); $('assignDoneList').innerHTML = ''; return;
   }
-  const open = assigns.filter(a => !a.done), done = assigns.filter(a => a.done), today = dayKey(new Date());
-  open.sort((a, b) => (a.due_date || '9999').localeCompare(b.due_date || '9999') || (a.created_at || '').localeCompare(b.created_at || ''));
-  done.sort((a, b) => (b.done_at || b.created_at || '').localeCompare(a.done_at || a.created_at || ''));
-  const late = open.filter(a => a.due_date && a.due_date < today).length;
-  $('assignCount').textContent = `未完成 ${open.length}${late ? `（逾期 ${late}）` : ''} · 已完成 ${done.length}`;
-  host.innerHTML = open.length ? open.map(assignItemHtml).join('') : `<div class="empty">${assigns.length ? '臨時交辦都完成了，好棒 ✓' : '還沒有臨時交辦。<br>在上方寫下第一件事、選好日期吧！'}</div>`;
-  $('assignDoneHead').classList.toggle('hide', !done.length);
-  $('assignDoneToggle').textContent = `${ui.assignShowDone ? '▾' : '▸'} 已完成 ${done.length} 項`;
+  const groups = assignGroups(), today = dayKey(new Date());
+  const openG = groups.filter(g => g.open > 0).sort((a, b) => a.date.localeCompare(b.date));
+  const doneG = groups.filter(g => g.open === 0).sort((a, b) => b.date.localeCompare(a.date));
+  const openN = openG.reduce((n, g) => n + g.open, 0), lateN = openG.filter(g => g.date < today).reduce((n, g) => n + g.open, 0);
+  $('assignCount').textContent = `未完成 ${openN} 項${lateN ? `（逾期 ${lateN}）` : ''} · 已完成 ${doneG.length} 天`;
+  host.innerHTML = openG.length ? openG.map(assignGroupHtml).join('') : `<div class="empty">${assigns.length ? '臨時交辦都完成了，好棒 ✓' : '還沒有臨時交辦。<br>在上方寫下第一件事、選好日期吧！'}</div>`;
+  $('assignDoneHead').classList.toggle('hide', !doneG.length);
+  $('assignDoneToggle').textContent = `${ui.assignShowDone ? '▾' : '▸'} 已完成的日期 ${doneG.length} 天`;
   $('assignClearBtn').classList.toggle('hide', !ui.assignShowDone);
-  $('assignDoneList').innerHTML = ui.assignShowDone ? done.map(assignItemHtml).join('') : '';
+  $('assignDoneList').innerHTML = ui.assignShowDone ? doneG.map(assignGroupHtml).join('') : '';
   const ed = $('assignEditText'); if (ed) { ed.focus(); ed.setSelectionRange(ed.value.length, ed.value.length); }
+}
+function updateAssignPreview() {
+  const p = parseAssignText($('assignText').value);
+  $('assignPreview').textContent = p ? `將建立 1 則交辦${p.items.length ? `，含 ${p.items.length} 個子任務` : ''}` : '';
 }
 async function loadAssign(silent) {
   if (!user) return;
@@ -827,19 +889,21 @@ async function loadAssign(silent) {
     else if (!silent) toast('讀取臨時交辦失敗：' + error.message, 'error');
     return;
   }
-  assignOk = true; assignLoaded = true; assigns = data || []; if (assignEditId === null) renderAssign();
+  assignOk = true; assignLoaded = true; assigns = data || [];
+  if (assigns.length) assignItemsOk = 'items' in assigns[0];
+  if (assignEditId === null) renderAssign();
 }
 async function addAssign() {
   if (assignBusy) return;
-  const content = $('assignText').value.replace(/[ \t]+$/gm, '').replace(/\n{3,}/g, '\n\n').trim().slice(0, 2000), due = $('assignDate').value;
-  if (!content) { toast('請先輸入內容', 'error'); $('assignText').focus(); return; }
+  const parsed = parseAssignText($('assignText').value), due = $('assignDate').value;
+  if (!parsed) { toast('請先輸入內容', 'error'); $('assignText').focus(); return; }
   if (!due) { toast('請選擇日期', 'error'); $('assignDate').focus(); return; }
   assignBusy = true; $('assignAddBtn').disabled = true; lastWrite = Date.now();
-  const {data, error} = await db.from('assignments').insert({user_id: user.id, content, due_date: due}).select().single();
+  const {data, error} = await assignWrite(p => db.from('assignments').insert(p).select().single(), {user_id: user.id, content: parsed.content, items: parsed.items, due_date: due});
   assignBusy = false; $('assignAddBtn').disabled = false;
   if (error) { toast('新增失敗：' + assignErr(error), 'error'); return; }
   assignOk = true; assignLoaded = true; assigns.push(data);
-  $('assignText').value = ''; renderAssign(); toast('已加入', 'success');
+  $('assignText').value = ''; updateAssignPreview(); renderAssign(); toast('已加入', 'success');
   if (window.matchMedia('(pointer:fine)').matches) $('assignText').focus();
 }
 async function toggleAssign(id, checked) {
@@ -849,15 +913,31 @@ async function toggleAssign(id, checked) {
   const {error} = await db.from('assignments').update({done: a.done, done_at: a.done_at}).eq('id', a.id);
   if (error) { Object.assign(a, prev); renderAssign(); toast('更新失敗：' + assignErr(error), 'error'); }
 }
+async function toggleAssignItem(id, sid, checked) {
+  const a = byAssign(id); if (!a) return;
+  const x = (a.items || []).find(y => y.id === sid); if (!x) return;
+  const prev = {item: x.done, done: a.done, done_at: a.done_at};
+  x.done = checked; syncAssignDone(a); renderAssign(); lastWrite = Date.now();
+  const {error} = await db.from('assignments').update({items: a.items, done: a.done, done_at: a.done_at}).eq('id', a.id);
+  if (error) { x.done = prev.item; a.done = prev.done; a.done_at = prev.done_at; renderAssign(); toast('更新失敗：' + assignErr(error), 'error'); }
+}
 async function saveAssignEdit(id) {
   const ta = $('assignEditText'), dt = $('assignEditDate'), a = byAssign(id); if (!a || !ta || !dt) return;
-  const content = ta.value.replace(/[ \t]+$/gm, '').replace(/\n{3,}/g, '\n\n').trim().slice(0, 2000), due = dt.value;
-  if (!content) { toast('內容不能是空的（要刪除請按 ⌫）', 'error'); return; }
+  const parsed = parseAssignText(ta.value), due = dt.value;
+  if (!parsed) { toast('內容不能是空的（要刪除請按 ⌫）', 'error'); return; }
   if (!due) { toast('請選擇日期', 'error'); return; }
+  // 沒改的子任務保留原本的勾選狀態
+  const pool = (a.items || []).slice();
+  parsed.items.forEach(n => { const i = pool.findIndex(o => o.text === n.text); if (i >= 0) { const [o] = pool.splice(i, 1); n.id = o.id; n.done = o.done; } });
+  const hadItems = !!(a.items && a.items.length);
+  const next = {content: parsed.content, items: parsed.items, due_date: due, done: a.done, done_at: a.done_at};
+  if (next.items.length) { next.done = next.items.every(x => x.done); next.done_at = next.done ? (a.done_at || new Date().toISOString()) : null; }
+  else if (hadItems) { next.done = false; next.done_at = null; }
   assignEditId = null;
-  if (content === a.content && due === a.due_date) { renderAssign(); return; }
-  const prev = {content: a.content, due_date: a.due_date}; a.content = content; a.due_date = due; renderAssign(); lastWrite = Date.now();
-  const {error} = await db.from('assignments').update({content, due_date: due}).eq('id', a.id);
+  if (assignText(a) === assignText(next) && due === a.due_date && JSON.stringify(a.items || []) === JSON.stringify(next.items)) { renderAssign(); return; }
+  const prev = {content: a.content, items: a.items, due_date: a.due_date, done: a.done, done_at: a.done_at};
+  Object.assign(a, next); renderAssign(); lastWrite = Date.now();
+  const {error} = await assignWrite(p => db.from('assignments').update(p).eq('id', a.id).select().single(), next);
   if (error) { Object.assign(a, prev); renderAssign(); toast('儲存失敗：' + assignErr(error), 'error'); }
 }
 async function deleteAssign(id) {
@@ -873,11 +953,12 @@ async function deleteAssign(id) {
   }});
 }
 async function clearDoneAssign() {
-  const done = assigns.filter(a => a.done); if (!done.length) return;
-  assigns = assigns.filter(a => !a.done); renderAssign(); lastWrite = Date.now();
+  const doneIds = new Set(assignGroups().filter(g => g.open === 0).flatMap(g => g.list.map(a => String(a.id))));
+  const done = assigns.filter(a => doneIds.has(String(a.id))); if (!done.length) return;
+  assigns = assigns.filter(a => !doneIds.has(String(a.id))); renderAssign(); lastWrite = Date.now();
   const {error} = await db.from('assignments').delete().in('id', done.map(a => a.id));
   if (error) { assigns = assigns.concat(done); renderAssign(); toast('清除失敗：' + assignErr(error), 'error'); return; }
-  toast(`已清除 ${done.length} 項已完成`, {label: '復原', fn: async () => {
+  toast(`已清除 ${done.length} 則已完成的交辦`, {label: '復原', fn: async () => {
     lastWrite = Date.now();
     const {data, error: e2} = await db.from('assignments').insert(done).select();
     if (e2) { toast('復原失敗：' + assignErr(e2), 'error'); return; }
@@ -899,7 +980,11 @@ function onAssignClick(e) {
   else if (act === 'saveedit') saveAssignEdit(id);
   else if (act === 'canceledit') { assignEditId = null; renderAssign(); }
 }
-function onAssignChange(e) { if (e.target.dataset.aaction === 'toggle') toggleAssign(e.target.dataset.id, e.target.checked); }
+function onAssignChange(e) {
+  const act = e.target.dataset.aaction;
+  if (act === 'toggle') toggleAssign(e.target.dataset.id, e.target.checked);
+  else if (act === 'subtoggle') toggleAssignItem(e.target.dataset.id, e.target.dataset.sid, e.target.checked);
+}
 function onAssignKey(e) {
   if (e.target.id !== 'assignEditText') return;
   const id = e.target.closest('.qitem').dataset.id;
@@ -1609,6 +1694,7 @@ $('editSubs').addEventListener('keydown', e => {
 });
 $('assignText').addEventListener('keydown', e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); addAssign(); } });
 $('assignAddBtn').addEventListener('click', addAssign);
+$('assignText').addEventListener('input', updateAssignPreview);
 $('assignChips').addEventListener('click', e => { const b = e.target.closest('button[data-q]'); if (b) setAssignDate('assignDate', b.dataset.q); });
 $('assignDoneToggle').addEventListener('click', () => { ui.assignShowDone = !ui.assignShowDone; saveUi(); renderAssign(); });
 $('assignClearBtn').addEventListener('click', clearDoneAssign);
