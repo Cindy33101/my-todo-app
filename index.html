@@ -266,6 +266,7 @@ body.noextra .extra-ui{display:none!important}
     <button data-menu="export" role="menuitem">⤓ 匯出待辦備份</button>
     <button data-menu="exportnotes" role="menuitem">⤓ 匯出留言板備份</button>
     <button data-menu="exportassign" role="menuitem">⤓ 匯出臨時交辦備份</button>
+    <button data-menu="importassign" role="menuitem">⤒ 匯入臨時交辦</button>
     <button data-menu="import" role="menuitem">⤒ 匯入待辦備份</button>
     <button data-menu="logout" class="danger-text" role="menuitem">登出</button>
   </div>
@@ -349,6 +350,7 @@ body.noextra .extra-ui{display:none!important}
   </div>
 
   <div id="assignPage" class="hide">
+    <input id="importAssignFile" type="file" accept="application/json,.json" class="hide">
     <section class="panel composer" aria-label="新增臨時交辦">
       <textarea id="assignText" class="notetext" rows="3" maxlength="2000" placeholder="第一行寫交辦事項，下面每一行是一個子任務（可分別勾選）。Ctrl/⌘ + Enter 加入" aria-label="臨時交辦內容"></textarea>
       <div class="hint" id="assignPreview" aria-live="polite"></div>
@@ -848,7 +850,7 @@ function assignGroups() {
 function assignItemHtml(a) {
   const id = escapeHtml(a.id), subs = Array.isArray(a.items) ? a.items : [];
   if (sameId(assignEditId, a.id)) return `<div class="qitem" data-id="${id}"><input type="checkbox" class="check" disabled aria-hidden="true"><div class="qbody"><textarea id="assignEditText" class="notetext" rows="${Math.min(10, 3 + subs.length)}" maxlength="2000" aria-label="編輯內容">${escapeHtml(assignText(a))}</textarea><div class="muted" style="font-size:12px;margin-top:4px">第一行是交辦事項，其餘每行是一個子任務（沒改的子任務會保留勾選狀態）</div><div class="datefield" style="margin-top:8px"><label for="assignEditDate">日期</label><input id="assignEditDate" type="date" value="${escapeHtml(a.due_date || '')}"></div></div><div class="qbtns"><button class="iconbtn" data-aaction="saveedit" data-id="${id}" aria-label="儲存">✓</button><button class="iconbtn" data-aaction="canceledit" data-id="${id}" aria-label="取消">✕</button></div></div>`;
-  const btns = `<div class="qbtns"><button class="iconbtn" data-aaction="edit" data-id="${id}" aria-label="編輯">✎</button><button class="iconbtn" data-aaction="delete" data-id="${id}" aria-label="刪除">⌫</button></div>`;
+  const btns = `<div class="qbtns"><button class="iconbtn" data-aaction="dup" data-id="${id}" aria-label="複製成新的一則" title="複製成新的一則（子任務全部重設為未完成）">⎘</button><button class="iconbtn" data-aaction="edit" data-id="${id}" aria-label="編輯">✎</button><button class="iconbtn" data-aaction="delete" data-id="${id}" aria-label="刪除">⌫</button></div>`;
   if (subs.length) {
     const d = subs.filter(x => x.done).length, full = d === subs.length;
     return `<div class="qitem ${full ? 'done' : ''}" data-id="${id}"><div class="qbody"><div class="atitle"><span class="qtext" data-aaction="edit" data-id="${id}">${linkText(a.content)}</span><span class="tag prog ${full ? 'full' : ''}">☑ ${d}/${subs.length}</span></div><ul class="subs">${subs.map(x => `<li class="${x.done ? 'done' : ''}"><label><input type="checkbox" data-aaction="subtoggle" data-id="${id}" data-sid="${escapeHtml(x.id)}" ${x.done ? 'checked' : ''}><span>${linkText(x.text)}</span></label></li>`).join('')}</ul></div>${btns}</div>`;
@@ -965,6 +967,48 @@ async function clearDoneAssign() {
     assigns = assigns.concat(data || []); renderAssign();
   }});
 }
+async function duplicateAssign(id) {
+  const a = byAssign(id); if (!a) return;
+  const items = (a.items || []).map(x => ({id: rid(), text: x.text, done: false}));
+  lastWrite = Date.now();
+  const {data, error} = await assignWrite(p => db.from('assignments').insert(p).select().single(), {user_id: user.id, content: a.content, items, due_date: a.due_date});
+  if (error) { toast('複製失敗：' + assignErr(error), 'error'); return; }
+  assigns.push(data); assignEditId = data.id; renderAssign();
+  toast('已複製成新的一則，請確認日期後按 ✓', {ttl: 5000});
+}
+// 匯入用的日期：可寫 YYYY-MM-DD，或 today（今天）、friday（本週五）、monthend（本月月底）
+function resolveAssignDue(v) {
+  const t = startOfDay(new Date());
+  if (/^\d{4}-\d{2}-\d{2}$/.test(String(v))) return String(v);
+  if (v === 'friday') t.setDate(t.getDate() + (5 - t.getDay() + 7) % 7);
+  else if (v === 'monthend') return dayKey(new Date(t.getFullYear(), t.getMonth() + 1, 0));
+  return dayKey(t);
+}
+async function importAssign(file) {
+  if (!file) return;
+  try {
+    const data = JSON.parse(await file.text());
+    if (!Array.isArray(data)) throw Error('檔案格式不正確');
+    const base = Date.now();
+    const rows = data.filter(r => r && typeof r.content === 'string' && r.content.trim()).map((r, i) => {
+      const items = (Array.isArray(r.items) ? r.items : []).map(x => ({id: String((x && x.id) || rid()), text: String((x && x.text) || '').trim().slice(0, 200), done: !!(x && x.done)})).filter(x => x.text).slice(0, 30);
+      const done = items.length ? items.every(x => x.done) : !!r.done;
+      return {user_id: user.id, content: r.content.trim().slice(0, 200), items, due_date: resolveAssignDue(r.due_date || r.due), done, done_at: done ? new Date().toISOString() : null, created_at: new Date(base + i).toISOString()};
+    });
+    if (!rows.length) throw Error('沒有可匯入的內容');
+    if (!confirm(`將匯入 ${rows.length} 則臨時交辦，是否繼續？`)) return;
+    lastWrite = Date.now();
+    let res = await db.from('assignments').insert(assignItemsOk ? rows : rows.map(foldItems)).select();
+    if (res.error && assignItemsOk && /items/.test(res.error.message || '') && /column|schema cache/i.test(res.error.message || '')) {
+      assignItemsOk = false; toast('尚未新增「子任務」欄位，請先到 Supabase 執行設定教學中的 SQL；在那之前子任務會併在內文裡', {kind: 'error', ttl: 9000});
+      res = await db.from('assignments').insert(rows.map(foldItems)).select();
+    }
+    if (res.error) throw res.error;
+    assignOk = true; assignLoaded = true; assigns = assigns.concat(res.data || []); renderAssign();
+    toast(`已匯入 ${rows.length} 則臨時交辦`, 'success');
+  } catch (e) { toast('匯入失敗：' + assignErr(e), 'error'); }
+  finally { $('importAssignFile').value = ''; }
+}
 function exportAssign() {
   if (!assignOk) { toast('臨時交辦尚未啟用，沒有資料可匯出', 'error'); return; }
   const blob = new Blob([JSON.stringify(assigns, null, 2)], {type: 'application/json'});
@@ -976,6 +1020,7 @@ function onAssignClick(e) {
   const b = e.target.closest('[data-aaction]'); if (!b) return;
   const act = b.dataset.aaction, id = b.dataset.id;
   if (act === 'edit') { assignEditId = id; renderAssign(); }
+  else if (act === 'dup') duplicateAssign(id);
   else if (act === 'delete') deleteAssign(id);
   else if (act === 'saveedit') saveAssignEdit(id);
   else if (act === 'canceledit') { assignEditId = null; renderAssign(); }
@@ -1694,6 +1739,7 @@ $('editSubs').addEventListener('keydown', e => {
 });
 $('assignText').addEventListener('keydown', e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); addAssign(); } });
 $('assignAddBtn').addEventListener('click', addAssign);
+$('importAssignFile').addEventListener('change', e => importAssign(e.target.files[0]));
 $('assignText').addEventListener('input', updateAssignPreview);
 $('assignChips').addEventListener('click', e => { const b = e.target.closest('button[data-q]'); if (b) setAssignDate('assignDate', b.dataset.q); });
 $('assignDoneToggle').addEventListener('click', () => { ui.assignShowDone = !ui.assignShowDone; saveUi(); renderAssign(); });
@@ -1757,6 +1803,7 @@ $('menu').addEventListener('click', async e => {
   if (k === 'export') exportData();
   if (k === 'exportnotes') exportNotes();
   if (k === 'exportassign') exportAssign();
+  if (k === 'importassign') $('importAssignFile').click();
   if (k === 'import') $('importFile').click();
   if (k === 'logout') { await db.auth.signOut(); await showSession(null); }
   if (k === 'notify') await onNotifyClick();
