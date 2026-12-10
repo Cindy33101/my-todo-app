@@ -842,7 +842,7 @@ function assignGroups() {
   const m = new Map();
   assigns.forEach(a => { const k = a.due_date || '9999-12-31'; if (!m.has(k)) m.set(k, []); m.get(k).push(a); });
   return [...m.entries()].map(([date, list]) => {
-    list.sort((x, y) => (x.created_at || '').localeCompare(y.created_at || ''));
+    list.sort((x, y) => (x.done ? 1 : 0) - (y.done ? 1 : 0) || (x.created_at || '').localeCompare(y.created_at || ''));
     let total = 0, done = 0; list.forEach(a => { const u = assignUnits(a); total += u.total; done += u.done; });
     return {date, list, total, done, open: total - done};
   });
@@ -853,7 +853,7 @@ function assignItemHtml(a) {
   const btns = `<div class="qbtns"><button class="iconbtn" data-aaction="dup" data-id="${id}" aria-label="複製成新的一則" title="複製成新的一則（子任務全部重設為未完成）">⎘</button><button class="iconbtn" data-aaction="edit" data-id="${id}" aria-label="編輯">✎</button><button class="iconbtn" data-aaction="delete" data-id="${id}" aria-label="刪除">⌫</button></div>`;
   if (subs.length) {
     const d = subs.filter(x => x.done).length, full = d === subs.length;
-    return `<div class="qitem ${full ? 'done' : ''}" data-id="${id}"><div class="qbody"><div class="atitle"><span class="qtext" data-aaction="edit" data-id="${id}">${linkText(a.content)}</span><span class="tag prog ${full ? 'full' : ''}">☑ ${d}/${subs.length}</span></div><ul class="subs">${subs.map(x => `<li class="${x.done ? 'done' : ''}"><label><input type="checkbox" data-aaction="subtoggle" data-id="${id}" data-sid="${escapeHtml(x.id)}" ${x.done ? 'checked' : ''}><span>${linkText(x.text)}</span></label></li>`).join('')}</ul></div>${btns}</div>`;
+    return `<div class="qitem ${full ? 'done' : ''}" data-id="${id}"><div class="qbody"><div class="atitle"><span class="qtext" data-aaction="edit" data-id="${id}">${linkText(a.content)}</span><span class="tag prog ${full ? 'full' : ''}">☑ ${d}/${subs.length}</span></div><ul class="subs">${[...subs.filter(x => !x.done), ...subs.filter(x => x.done)].map(x => `<li class="${x.done ? 'done' : ''}"><label><input type="checkbox" data-aaction="subtoggle" data-id="${id}" data-sid="${escapeHtml(x.id)}" ${x.done ? 'checked' : ''}><span>${linkText(x.text)}</span></label></li>`).join('')}</ul></div>${btns}</div>`;
   }
   return `<div class="qitem ${a.done ? 'done' : ''}" data-id="${id}"><input class="check" type="checkbox" data-aaction="toggle" data-id="${id}" aria-label="完成" ${a.done ? 'checked' : ''}><div class="qbody"><div class="qtext" data-aaction="edit" data-id="${id}">${linkText(a.content)}</div></div>${btns}</div>`;
 }
