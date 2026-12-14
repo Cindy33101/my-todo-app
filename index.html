@@ -358,7 +358,7 @@ body.noextra .extra-ui{display:none!important}
       <div class="noterow">
         <div class="datefield"><label for="assignDate">日期</label><input id="assignDate" type="date" required>
           <div class="assignchips" id="assignChips"><button type="button" class="chip" data-q="today">今天</button><button type="button" class="chip" data-q="tomorrow">明天</button><button type="button" class="chip" data-q="fri">本週五</button><button type="button" class="chip" data-q="nextmon">下週一</button></div>
-          <label for="assignRepeat">重複</label><select id="assignRepeat"><option value="不重複">不重複</option><option value="每天">每天</option><option value="每週">每週</option></select></div>
+          <label for="assignRepeat">重複</label><select id="assignRepeat"><option value="不重複">不重複</option><option value="每天">每天</option><option value="每個工作日">每個工作日（避開六日、國定假日）</option><option value="每週">每週</option></select></div>
         <button id="assignAddBtn" class="btn primary" type="button">加入</button>
       </div>
     </section>
@@ -847,10 +847,22 @@ async function assignWrite(run, payload) {
   }
   return r;
 }
-const isRepeating = a => a.repeat_type === '每天' || a.repeat_type === '每週';
+// 台灣國定假日（只列出落在週一～週五的日子，含補假）。資料來源：行政院人事行政總處辦公日曆表，涵蓋 2026/12/25～2027/12/31
+// 2027 全年沒有補班日。2028 年的日曆表公布後需要更新這份清單。
+const TW_HOLIDAYS = new Set(['2026-12-25', '2027-01-01', '2027-02-04', '2027-02-05', '2027-02-08', '2027-02-09', '2027-02-10', '2027-03-01', '2027-04-05', '2027-04-06', '2027-04-30', '2027-06-09', '2027-09-15', '2027-09-28', '2027-10-11', '2027-10-25', '2027-12-24', '2027-12-31']);
+const TW_HOLIDAYS_END = '2027-12-31';
+const isWorkday = d => d.getDay() >= 1 && d.getDay() <= 5 && !TW_HOLIDAYS.has(dayKey(d));
+const isRepeating = a => a.repeat_type === '每天' || a.repeat_type === '每週' || a.repeat_type === '每個工作日';
 const repChip = a => isRepeating(a) ? `<span class="tag">↻ ${escapeHtml(a.repeat_type)}</span>` : '';
 // 下一次日期：從原本的日期往後推，直到晚於今天（太晚才完成時不會產生已逾期的下一次）
 function nextAssignDate(a) {
+  if (a.repeat_type === '每個工作日') {
+    const [y0, m0, d0] = String(a.due_date || '').split('-').map(Number);
+    if (!y0) return null;
+    const today0 = startOfDay(new Date()), n = new Date(y0, m0 - 1, d0);
+    for (let k = 0; k < 800; k++) { n.setDate(n.getDate() + 1); if (n > today0 && isWorkday(n)) return dayKey(n); }
+    return null;
+  }
   const step = a.repeat_type === '每週' ? 7 : a.repeat_type === '每天' ? 1 : 0;
   const [y, m, d] = String(a.due_date || '').split('-').map(Number);
   if (!step || !y) return null;
@@ -865,7 +877,9 @@ async function spawnNextAssign(a) {
   lastWrite = Date.now();
   const {data, error} = await assignWrite(p => db.from('assignments').insert(p).select().single(), {user_id: user.id, content: a.content, items, due_date: due, repeat_type: a.repeat_type});
   if (error) { toast('原事項已完成，但建立下一次失敗：' + assignErr(error), 'error'); return null; }
-  assigns.push(data); renderAssign(); return data;
+  assigns.push(data); renderAssign();
+  if (a.repeat_type === '每個工作日' && due > TW_HOLIDAYS_END && !window.__holidayWarned) { window.__holidayWarned = true; toast('國定假日資料只到 2027 年底，之後只會避開週六、週日，請記得更新假日清單', {ttl: 7000}); }
+  return data;
 }
 async function afterAssignDone(a, revert) {
   if (!isRepeating(a) || !assignRepeatOk) return;
@@ -887,7 +901,7 @@ function assignGroups() {
 }
 function assignItemHtml(a) {
   const id = escapeHtml(a.id), subs = Array.isArray(a.items) ? a.items : [];
-  if (sameId(assignEditId, a.id)) return `<div class="qitem" data-id="${id}"><input type="checkbox" class="check" disabled aria-hidden="true"><div class="qbody"><textarea id="assignEditText" class="notetext" rows="${Math.min(10, 3 + subs.length)}" maxlength="2000" aria-label="編輯內容">${escapeHtml(assignText(a))}</textarea><div class="muted" style="font-size:12px;margin-top:4px">第一行是交辦事項，其餘每行是一個子任務（沒改的子任務會保留勾選狀態）</div><div class="datefield" style="margin-top:8px"><label for="assignEditDate">日期</label><input id="assignEditDate" type="date" value="${escapeHtml(a.due_date || '')}"><label for="assignEditRepeat">重複</label><select id="assignEditRepeat">${['不重複', '每天', '每週'].map(v => `<option value="${v}" ${(a.repeat_type || '不重複') === v ? 'selected' : ''}>${v}</option>`).join('')}</select></div></div><div class="qbtns"><button class="iconbtn" data-aaction="saveedit" data-id="${id}" aria-label="儲存">✓</button><button class="iconbtn" data-aaction="canceledit" data-id="${id}" aria-label="取消">✕</button></div></div>`;
+  if (sameId(assignEditId, a.id)) return `<div class="qitem" data-id="${id}"><input type="checkbox" class="check" disabled aria-hidden="true"><div class="qbody"><textarea id="assignEditText" class="notetext" rows="${Math.min(10, 3 + subs.length)}" maxlength="2000" aria-label="編輯內容">${escapeHtml(assignText(a))}</textarea><div class="muted" style="font-size:12px;margin-top:4px">第一行是交辦事項，其餘每行是一個子任務（沒改的子任務會保留勾選狀態）</div><div class="datefield" style="margin-top:8px"><label for="assignEditDate">日期</label><input id="assignEditDate" type="date" value="${escapeHtml(a.due_date || '')}"><label for="assignEditRepeat">重複</label><select id="assignEditRepeat">${['不重複', '每天', '每個工作日', '每週'].map(v => `<option value="${v}" ${(a.repeat_type || '不重複') === v ? 'selected' : ''}>${v}</option>`).join('')}</select></div></div><div class="qbtns"><button class="iconbtn" data-aaction="saveedit" data-id="${id}" aria-label="儲存">✓</button><button class="iconbtn" data-aaction="canceledit" data-id="${id}" aria-label="取消">✕</button></div></div>`;
   const btns = `<div class="qbtns"><button class="iconbtn" data-aaction="dup" data-id="${id}" aria-label="複製成新的一則" title="複製成新的一則（子任務全部重設為未完成）">⎘</button><button class="iconbtn" data-aaction="edit" data-id="${id}" aria-label="編輯">✎</button><button class="iconbtn" data-aaction="delete" data-id="${id}" aria-label="刪除">⌫</button></div>`;
   if (subs.length) {
     const d = subs.filter(x => x.done).length, full = d === subs.length;
@@ -1017,11 +1031,12 @@ async function duplicateAssign(id) {
   assigns.push(data); assignEditId = data.id; renderAssign();
   toast('已複製成新的一則，請確認日期後按 ✓', {ttl: 5000});
 }
-// 匯入用的日期：可寫 YYYY-MM-DD，或 today（今天）、friday（本週五）、monthend（本月月底）
+// 匯入用的日期：可寫 YYYY-MM-DD，或 today（今天）、workday（今天起第一個工作日）、friday（本週五）、monthend（本月月底）
 function resolveAssignDue(v) {
   const t = startOfDay(new Date());
   if (/^\d{4}-\d{2}-\d{2}$/.test(String(v))) return String(v);
-  if (v === 'friday') t.setDate(t.getDate() + (5 - t.getDay() + 7) % 7);
+  if (v === 'workday') { for (let k = 0; k < 30 && !isWorkday(t); k++) t.setDate(t.getDate() + 1); }
+  else if (v === 'friday') t.setDate(t.getDate() + (5 - t.getDay() + 7) % 7);
   else if (v === 'monthend') return dayKey(new Date(t.getFullYear(), t.getMonth() + 1, 0));
   return dayKey(t);
 }
@@ -1034,7 +1049,7 @@ async function importAssign(file) {
     const rows = data.filter(r => r && typeof r.content === 'string' && r.content.trim()).map((r, i) => {
       const items = (Array.isArray(r.items) ? r.items : []).map(x => ({id: String((x && x.id) || rid()), text: String((x && x.text) || '').trim().slice(0, 200), done: !!(x && x.done)})).filter(x => x.text).slice(0, 30);
       const done = items.length ? items.every(x => x.done) : !!r.done;
-      return {user_id: user.id, content: r.content.trim().slice(0, 200), items, due_date: resolveAssignDue(r.due_date || r.due), repeat_type: ['每天', '每週'].includes(r.repeat_type) ? r.repeat_type : '不重複', done, done_at: done ? new Date().toISOString() : null, created_at: new Date(base + i).toISOString()};
+      return {user_id: user.id, content: r.content.trim().slice(0, 200), items, due_date: resolveAssignDue(r.due_date || r.due), repeat_type: ['每天', '每週', '每個工作日'].includes(r.repeat_type) ? r.repeat_type : '不重複', done, done_at: done ? new Date().toISOString() : null, created_at: new Date(base + i).toISOString()};
     });
     if (!rows.length) throw Error('沒有可匯入的內容');
     if (!confirm(`將匯入 ${rows.length} 則臨時交辦，是否繼續？`)) return;
