@@ -358,7 +358,7 @@ body.noextra .extra-ui{display:none!important}
       <div class="noterow">
         <div class="datefield"><label for="assignDate">日期</label><input id="assignDate" type="date" required>
           <div class="assignchips" id="assignChips"><button type="button" class="chip" data-q="today">今天</button><button type="button" class="chip" data-q="tomorrow">明天</button><button type="button" class="chip" data-q="fri">本週五</button><button type="button" class="chip" data-q="nextmon">下週一</button></div>
-          <label for="assignRepeat">重複</label><select id="assignRepeat"><option value="不重複">不重複</option><option value="每天">每天</option><option value="每個工作日">每個工作日（避開六日、國定假日）</option><option value="每週">每週</option></select></div>
+          <label for="assignRepeat">重複</label><select id="assignRepeat"><option value="不重複">不重複</option><option value="每天">每天</option><option value="每個工作日">每個工作日（避開六日、國定假日）</option><option value="每週">每週</option><option value="每月">每月（同一天；29～31 日自動對到月底）</option></select></div>
         <button id="assignAddBtn" class="btn primary" type="button">加入</button>
       </div>
     </section>
@@ -790,7 +790,7 @@ const noteNew = pendingList('noteFiles', 'noteFileList'), noteEdit = pendingList
 const byAssign = id => assigns.find(a => sameId(a.id, id));
 const assignErr = e => { const m = (e && e.message) || String(e); return /assignments/.test(m) && /table|relation|schema cache/i.test(m) ? '尚未建立 assignments 資料表，請先到 Supabase 執行設定教學中的 SQL' : m; };
 const linkText = raw => escapeHtml(raw).split(/(https?:\/\/[^\s<\u3000-\u303f\uff00-\uffef\u4e00-\u9fff]+)/g).map((p, i) => i % 2 ? linkify(p) : p).join('');
-let assignItemsOk = true, assignItemsWarned = false, assignRepeatOk = true, assignRepeatWarned = false;
+let assignItemsOk = true, assignItemsWarned = false, assignRepeatOk = true, assignRepeatWarned = false, assignDayOk = true, assignDayWarned = false;
 function assignDateLabel(ds, done) {
   const [y, m, d] = String(ds || '').split('-').map(Number);
   if (!y) return {text: '未填日期', cls: 'late'};
@@ -831,7 +831,7 @@ function foldItems(p) {
   const r = {...p}; if (r.content !== undefined) r.content = [r.content, ...p.items.map(x => x.text)].join('\n').slice(0, 2000); delete r.items; return r;
 }
 async function assignWrite(run, payload) {
-  const prep = p => { const r = assignItemsOk ? {...p} : foldItems(p); if (!assignRepeatOk) delete r.repeat_type; return r; };
+  const prep = p => { const r = assignItemsOk ? {...p} : foldItems(p); if (!assignRepeatOk) delete r.repeat_type; if (!assignDayOk) { if (r.repeat_day) warnAssignDay(); delete r.repeat_day; } return r; };
   let r = await run(prep(payload));
   if (r.error && /column|schema cache/i.test(r.error.message || '')) {
     const m = r.error.message || ''; let changed = false;
@@ -843,6 +843,7 @@ async function assignWrite(run, payload) {
       assignRepeatOk = false; changed = true;
       if (!assignRepeatWarned) { assignRepeatWarned = true; toast('尚未新增「重複」欄位，請先到 Supabase 執行設定教學中的 SQL；在那之前每天／每週不會自動產生下一次', {kind: 'error', ttl: 9000}); }
     }
+    if (assignDayOk && /repeat_day/.test(m)) { assignDayOk = false; changed = true; }
     if (changed) r = await run(prep(payload));
   }
   return r;
@@ -852,10 +853,24 @@ async function assignWrite(run, payload) {
 const TW_HOLIDAYS = new Set(['2026-12-25', '2027-01-01', '2027-02-04', '2027-02-05', '2027-02-08', '2027-02-09', '2027-02-10', '2027-03-01', '2027-04-05', '2027-04-06', '2027-04-30', '2027-06-09', '2027-09-15', '2027-09-28', '2027-10-11', '2027-10-25', '2027-12-24', '2027-12-31']);
 const TW_HOLIDAYS_END = '2027-12-31';
 const isWorkday = d => d.getDay() >= 1 && d.getDay() <= 5 && !TW_HOLIDAYS.has(dayKey(d));
-const isRepeating = a => a.repeat_type === '每天' || a.repeat_type === '每週' || a.repeat_type === '每個工作日';
+const isRepeating = a => ['每天', '每週', '每個工作日', '每月'].includes(a.repeat_type);
+function warnAssignDay() {
+  if (assignDayWarned) return; assignDayWarned = true;
+  toast('尚未新增「每月固定日」欄位，請先到 Supabase 執行設定教學中的 SQL；在那之前每月 29～31 日的交辦，過了 2 月會往前偏移', {kind: 'error', ttl: 9000});
+}
 const repChip = a => isRepeating(a) ? `<span class="tag">↻ ${escapeHtml(a.repeat_type)}</span>` : '';
 // 下一次日期：從原本的日期往後推，直到晚於今天（太晚才完成時不會產生已逾期的下一次）
 function nextAssignDate(a) {
+  if (a.repeat_type === '每月') {
+    const [y1, m1, d1] = String(a.due_date || '').split('-').map(Number);
+    if (!y1) return null;
+    const want = parseInt(a.repeat_day, 10) || d1, today1 = startOfDay(new Date());
+    for (let k = 1; k <= 600; k++) {
+      const last = new Date(y1, m1 + k, 0).getDate(), n = new Date(y1, m1 - 1 + k, Math.min(want, last));
+      if (n > today1) return dayKey(n);
+    }
+    return null;
+  }
   if (a.repeat_type === '每個工作日') {
     const [y0, m0, d0] = String(a.due_date || '').split('-').map(Number);
     if (!y0) return null;
@@ -875,7 +890,7 @@ async function spawnNextAssign(a) {
   if (assigns.some(x => !x.done && x.content === a.content && x.repeat_type === a.repeat_type && x.due_date === due)) return null;
   const items = (a.items || []).map(x => ({id: rid(), text: x.text, done: false}));
   lastWrite = Date.now();
-  const {data, error} = await assignWrite(p => db.from('assignments').insert(p).select().single(), {user_id: user.id, content: a.content, items, due_date: due, repeat_type: a.repeat_type});
+  const {data, error} = await assignWrite(p => db.from('assignments').insert(p).select().single(), {user_id: user.id, content: a.content, items, due_date: due, repeat_type: a.repeat_type, repeat_day: a.repeat_day || null});
   if (error) { toast('原事項已完成，但建立下一次失敗：' + assignErr(error), 'error'); return null; }
   assigns.push(data); renderAssign();
   if (a.repeat_type === '每個工作日' && due > TW_HOLIDAYS_END && !window.__holidayWarned) { window.__holidayWarned = true; toast('國定假日資料只到 2027 年底，之後只會避開週六、週日，請記得更新假日清單', {ttl: 7000}); }
@@ -901,7 +916,7 @@ function assignGroups() {
 }
 function assignItemHtml(a) {
   const id = escapeHtml(a.id), subs = Array.isArray(a.items) ? a.items : [];
-  if (sameId(assignEditId, a.id)) return `<div class="qitem" data-id="${id}"><input type="checkbox" class="check" disabled aria-hidden="true"><div class="qbody"><textarea id="assignEditText" class="notetext" rows="${Math.min(10, 3 + subs.length)}" maxlength="2000" aria-label="編輯內容">${escapeHtml(assignText(a))}</textarea><div class="muted" style="font-size:12px;margin-top:4px">第一行是交辦事項，其餘每行是一個子任務（沒改的子任務會保留勾選狀態）</div><div class="datefield" style="margin-top:8px"><label for="assignEditDate">日期</label><input id="assignEditDate" type="date" value="${escapeHtml(a.due_date || '')}"><label for="assignEditRepeat">重複</label><select id="assignEditRepeat">${['不重複', '每天', '每個工作日', '每週'].map(v => `<option value="${v}" ${(a.repeat_type || '不重複') === v ? 'selected' : ''}>${v}</option>`).join('')}</select></div></div><div class="qbtns"><button class="iconbtn" data-aaction="saveedit" data-id="${id}" aria-label="儲存">✓</button><button class="iconbtn" data-aaction="canceledit" data-id="${id}" aria-label="取消">✕</button></div></div>`;
+  if (sameId(assignEditId, a.id)) return `<div class="qitem" data-id="${id}"><input type="checkbox" class="check" disabled aria-hidden="true"><div class="qbody"><textarea id="assignEditText" class="notetext" rows="${Math.min(10, 3 + subs.length)}" maxlength="2000" aria-label="編輯內容">${escapeHtml(assignText(a))}</textarea><div class="muted" style="font-size:12px;margin-top:4px">第一行是交辦事項，其餘每行是一個子任務（沒改的子任務會保留勾選狀態）</div><div class="datefield" style="margin-top:8px"><label for="assignEditDate">日期</label><input id="assignEditDate" type="date" value="${escapeHtml(a.due_date || '')}"><label for="assignEditRepeat">重複</label><select id="assignEditRepeat">${['不重複', '每天', '每個工作日', '每週', '每月'].map(v => `<option value="${v}" ${(a.repeat_type || '不重複') === v ? 'selected' : ''}>${v}</option>`).join('')}</select></div></div><div class="qbtns"><button class="iconbtn" data-aaction="saveedit" data-id="${id}" aria-label="儲存">✓</button><button class="iconbtn" data-aaction="canceledit" data-id="${id}" aria-label="取消">✕</button></div></div>`;
   const btns = `<div class="qbtns"><button class="iconbtn" data-aaction="dup" data-id="${id}" aria-label="複製成新的一則" title="複製成新的一則（子任務全部重設為未完成）">⎘</button><button class="iconbtn" data-aaction="edit" data-id="${id}" aria-label="編輯">✎</button><button class="iconbtn" data-aaction="delete" data-id="${id}" aria-label="刪除">⌫</button></div>`;
   if (subs.length) {
     const d = subs.filter(x => x.done).length, full = d === subs.length;
@@ -944,7 +959,7 @@ async function loadAssign(silent) {
     return;
   }
   assignOk = true; assignLoaded = true; assigns = data || [];
-  if (assigns.length) { assignItemsOk = 'items' in assigns[0]; assignRepeatOk = 'repeat_type' in assigns[0]; }
+  if (assigns.length) { assignItemsOk = 'items' in assigns[0]; assignRepeatOk = 'repeat_type' in assigns[0]; assignDayOk = 'repeat_day' in assigns[0]; }
   if (assignEditId === null) renderAssign();
 }
 async function addAssign() {
@@ -953,7 +968,7 @@ async function addAssign() {
   if (!parsed) { toast('請先輸入內容', 'error'); $('assignText').focus(); return; }
   if (!due) { toast('請選擇日期', 'error'); $('assignDate').focus(); return; }
   assignBusy = true; $('assignAddBtn').disabled = true; lastWrite = Date.now();
-  const {data, error} = await assignWrite(p => db.from('assignments').insert(p).select().single(), {user_id: user.id, content: parsed.content, items: parsed.items, due_date: due, repeat_type: $('assignRepeat').value});
+  const {data, error} = await assignWrite(p => db.from('assignments').insert(p).select().single(), {user_id: user.id, content: parsed.content, items: parsed.items, due_date: due, repeat_type: $('assignRepeat').value, repeat_day: calcAnchor($('assignRepeat').value, new Date(due + 'T00:00:00'), null)});
   assignBusy = false; $('assignAddBtn').disabled = false;
   if (error) { toast('新增失敗：' + assignErr(error), 'error'); return; }
   assignOk = true; assignLoaded = true; assigns.push(data);
@@ -987,12 +1002,12 @@ async function saveAssignEdit(id) {
   parsed.items.forEach(n => { const i = pool.findIndex(o => o.text === n.text); if (i >= 0) { const [o] = pool.splice(i, 1); n.id = o.id; n.done = o.done; } });
   const hadItems = !!(a.items && a.items.length);
   const rpt = $('assignEditRepeat') ? $('assignEditRepeat').value : (a.repeat_type || '不重複');
-  const next = {content: parsed.content, items: parsed.items, due_date: due, repeat_type: rpt, done: a.done, done_at: a.done_at};
+  const next = {content: parsed.content, items: parsed.items, due_date: due, repeat_type: rpt, repeat_day: calcAnchor(rpt, new Date(due + 'T00:00:00'), a.repeat_day), done: a.done, done_at: a.done_at};
   if (next.items.length) { next.done = next.items.every(x => x.done); next.done_at = next.done ? (a.done_at || new Date().toISOString()) : null; }
   else if (hadItems) { next.done = false; next.done_at = null; }
   assignEditId = null;
-  if (assignText(a) === assignText(next) && due === a.due_date && rpt === (a.repeat_type || '不重複') && JSON.stringify(a.items || []) === JSON.stringify(next.items)) { renderAssign(); return; }
-  const prev = {content: a.content, items: a.items, due_date: a.due_date, repeat_type: a.repeat_type, done: a.done, done_at: a.done_at};
+  if (assignText(a) === assignText(next) && due === a.due_date && rpt === (a.repeat_type || '不重複') && (next.repeat_day || null) === (a.repeat_day || null) && JSON.stringify(a.items || []) === JSON.stringify(next.items)) { renderAssign(); return; }
+  const prev = {content: a.content, items: a.items, due_date: a.due_date, repeat_type: a.repeat_type, repeat_day: a.repeat_day, done: a.done, done_at: a.done_at};
   Object.assign(a, next); renderAssign(); lastWrite = Date.now();
   const {error} = await assignWrite(p => db.from('assignments').update(p).eq('id', a.id).select().single(), next);
   if (error) { Object.assign(a, prev); renderAssign(); toast('儲存失敗：' + assignErr(error), 'error'); }
@@ -1026,7 +1041,7 @@ async function duplicateAssign(id) {
   const a = byAssign(id); if (!a) return;
   const items = (a.items || []).map(x => ({id: rid(), text: x.text, done: false}));
   lastWrite = Date.now();
-  const {data, error} = await assignWrite(p => db.from('assignments').insert(p).select().single(), {user_id: user.id, content: a.content, items, due_date: a.due_date, repeat_type: a.repeat_type || '不重複'});
+  const {data, error} = await assignWrite(p => db.from('assignments').insert(p).select().single(), {user_id: user.id, content: a.content, items, due_date: a.due_date, repeat_type: a.repeat_type || '不重複', repeat_day: a.repeat_day || null});
   if (error) { toast('複製失敗：' + assignErr(error), 'error'); return; }
   assigns.push(data); assignEditId = data.id; renderAssign();
   toast('已複製成新的一則，請確認日期後按 ✓', {ttl: 5000});
@@ -1049,13 +1064,16 @@ async function importAssign(file) {
     const rows = data.filter(r => r && typeof r.content === 'string' && r.content.trim()).map((r, i) => {
       const items = (Array.isArray(r.items) ? r.items : []).map(x => ({id: String((x && x.id) || rid()), text: String((x && x.text) || '').trim().slice(0, 200), done: !!(x && x.done)})).filter(x => x.text).slice(0, 30);
       const done = items.length ? items.every(x => x.done) : !!r.done;
-      return {user_id: user.id, content: r.content.trim().slice(0, 200), items, due_date: resolveAssignDue(r.due_date || r.due), repeat_type: ['每天', '每週', '每個工作日'].includes(r.repeat_type) ? r.repeat_type : '不重複', done, done_at: done ? new Date().toISOString() : null, created_at: new Date(base + i).toISOString()};
+      return {user_id: user.id, content: r.content.trim().slice(0, 200), items, due_date: resolveAssignDue(r.due_date || r.due), repeat_type: ['每天', '每週', '每個工作日', '每月'].includes(r.repeat_type) ? r.repeat_type : '不重複', repeat_day: r.repeat_type === '每月' ? calcAnchor('每月', new Date(resolveAssignDue(r.due_date || r.due) + 'T00:00:00'), r.repeat_day) : null, done, done_at: done ? new Date().toISOString() : null, created_at: new Date(base + i).toISOString()};
     });
     if (!rows.length) throw Error('沒有可匯入的內容');
     if (!confirm(`將匯入 ${rows.length} 則臨時交辦，是否繼續？`)) return;
     lastWrite = Date.now();
-    const prepRows = () => rows.map(r => { const x = assignItemsOk ? {...r} : foldItems(r); if (!assignRepeatOk) delete x.repeat_type; return x; });
+    const prepRows = () => rows.map(r => { const x = assignItemsOk ? {...r} : foldItems(r); if (!assignRepeatOk) delete x.repeat_type; if (!assignDayOk) { if (x.repeat_day) warnAssignDay(); delete x.repeat_day; } return x; });
     let res = await db.from('assignments').insert(prepRows()).select();
+    if (res.error && assignDayOk && /repeat_day/.test(res.error.message || '') && /column|schema cache/i.test(res.error.message || '')) {
+      assignDayOk = false; res = await db.from('assignments').insert(prepRows()).select();
+    }
     if (res.error && assignRepeatOk && /repeat_type/.test(res.error.message || '') && /column|schema cache/i.test(res.error.message || '')) {
       assignRepeatOk = false; toast('尚未新增「重複」欄位，請先到 Supabase 執行設定教學中的 SQL；這次匯入的每天／每週先當作不重複', {kind: 'error', ttl: 9000});
       res = await db.from('assignments').insert(prepRows()).select();
